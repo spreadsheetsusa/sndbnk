@@ -265,7 +265,7 @@ Four groups of columns:
 
 | Group               | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Editable metadata   | `title` (required), `slug` (URL-safe title, unique per owner; stable after create), `description`, `artist`, `album`, `albumArtist`, `genre` (free text; comma-separated for multiple values), `mediaType` (`track` \| `mix` \| `sample` \| `loop` \| `podcast`, default `track`), `year`, `trackNumber`, `discNumber`, `bpm`, `isrc`, `composer`, `comment`                                                                                                                                                                                                      |
+| Editable metadata   | `title` (required), `slug` (URL-safe, unique per owner; editable from the library deck), `description`, `artist`, `album`, `albumArtist`, `genre` (free text; comma-separated for multiple values), `mediaType` (`track` \| `mix` \| `sample` \| `loop` \| `podcast`, default `track`), `year`, `trackNumber`, `discNumber`, `bpm`, `isrc`, `composer`, `comment`                                                                                                                                                                                                 |
 | Files               | **Master (required):** `mediaRevision` (random id; CAS race guard), `masterFilename` / `masterMime` / `masterBytes` / `masterSha256` (exact upload bytes; immutable). **Playback (nullable):** `playbackFilename` / `playbackMime` / `playbackBytes`, `playbackStatus` (`queued` \| `ready` \| `failed`) / `playbackError` / `playbackUpdatedAt` — null when playback aliases a sane MP3/AAC/M4A master. **Legacy:** `audio*` is kept in sync as the current stream file; `original*` is deprecated (backfill only). `coverFilename` / `coverMime` / `coverBytes` |
 | Probed technical    | `durationMs`, `bitrate`, `sampleRate`, `channels`, `codec`, `encoder`, `tagTypes`, `trackGainDb`, `container`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Derived / placement | `waveform` (JSON string of ~1000 ints), `playCount`, `downloadCount`, `canDownload` (default on, including existing rows), `published`, `isPrivate`, `storageAdapter`, `folderKey`, `tagEmbedStatus` (`queued` \| `writing` \| `done` \| `failed`), `tagEmbedMessage`, `tagEmbedUpdatedAt`                                                                                                                                                                                                                                                                        |
@@ -276,9 +276,11 @@ and `folderKey` equals the track `id`. Reads pass the stored value back in —
 existing tracks. Platform S3 is snapshotted as `s3` when `S3_BUCKET` is set; `local` remains valid
 for unmigrated hosted files.
 
-`slug` is generated from the title at upload (`slugifyTitle`, then `-2` / `-3` on collision) and
-does not change when the title is edited. Existing rows are backfilled the same way. Public detail
-URLs are `/{username}/tracks/{slug}/`; `/tracks/{id}` 301s there.
+`slug` is generated from the title at upload (`slugifyTitle`, then `-2` / `-3` on collision).
+Editing the title later leaves the slug alone; the library deck can change the slug directly.
+A rename stores the previous slug in `track_slug_alias` so the old public URL 301s to the new
+one. Existing rows are backfilled the same way. Public detail URLs are
+`/{username}/tracks/{slug}/`; `/tracks/{id}` 301s there.
 
 `canDownload` defaults to `1` and `downloadCount` to `0`. The migration adds both with
 constant defaults, so existing rows pick them up in one `ALTER TABLE` (no backfill script).
@@ -295,6 +297,13 @@ media) uses
 feed, the landing hero, sitemap, likes tabs, playlists, and discover sidebars — require
 `published && !isPrivate`. The owner's library lists every track and carries Published, Private,
 and Downloads toggles.
+
+### `track_slug_alias`
+
+Retired public slugs for a track. `userId` + `slug` is unique, matching the live `track.slug`
+namespace, so a new upload or another rename cannot take an old URL. Lookups that miss the
+current slug resolve the alias and 301 to `/{username}/tracks/{currentSlug}/`. Rows cascade
+with the track and the owner.
 
 ### `track_comment`
 

@@ -36,7 +36,8 @@ function echoEditorial(formData, trackId) {
 		bpm: formData.get('bpm')?.toString() ?? '',
 		isrc: formData.get('isrc')?.toString() ?? '',
 		composer: formData.get('composer')?.toString() ?? '',
-		comment: formData.get('comment')?.toString() ?? ''
+		comment: formData.get('comment')?.toString() ?? '',
+		slug: formData.get('slug')?.toString() ?? ''
 	};
 }
 
@@ -156,6 +157,7 @@ export const actions = {
 		return {
 			success: 'Track updated.',
 			...echoEditorial(formData, trackId),
+			slug: result.slug,
 			hasCover: Boolean(result.hasCover),
 			tagsStatus,
 			tagsMessage

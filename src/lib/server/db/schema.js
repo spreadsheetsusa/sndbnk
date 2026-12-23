@@ -604,6 +604,33 @@ export const track = sqliteTable(
 	]
 );
 
+/**
+ * Previous public slugs for a track. Lookups 301 to the current slug so a
+ * renamed URL keeps working. Unique per owner, same namespace as `track.slug`.
+ */
+export const trackSlugAlias = sqliteTable(
+	'track_slug_alias',
+	{
+		id: text('id')
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		trackId: text('track_id')
+			.notNull()
+			.references(() => track.id, { onDelete: 'cascade' }),
+		slug: text('slug').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp_ms' })
+			.$defaultFn(() => new Date())
+			.notNull()
+	},
+	(table) => [
+		uniqueIndex('track_slug_alias_userId_slug_uidx').on(table.userId, table.slug),
+		index('track_slug_alias_trackId_idx').on(table.trackId)
+	]
+);
+
 export const storageSettingRelations = relations(storageSetting, ({ one }) => ({
 	user: one(user, {
 		fields: [storageSetting.userId],
@@ -618,7 +645,19 @@ export const trackRelations = relations(track, ({ one, many }) => ({
 	}),
 	comments: many(trackComment),
 	likes: many(trackLike),
-	reposts: many(trackRepost)
+	reposts: many(trackRepost),
+	slugAliases: many(trackSlugAlias)
+}));
+
+export const trackSlugAliasRelations = relations(trackSlugAlias, ({ one }) => ({
+	user: one(user, {
+		fields: [trackSlugAlias.userId],
+		references: [user.id]
+	}),
+	track: one(track, {
+		fields: [trackSlugAlias.trackId],
+		references: [track.id]
+	})
 }));
 
 export const trackComment = sqliteTable(

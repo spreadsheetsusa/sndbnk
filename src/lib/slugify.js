@@ -1,12 +1,16 @@
 export const MAX_TRACK_SLUG_LENGTH = 80;
 
+/** Public track URL segment: lowercase letters, numbers, and single hyphens. */
+export const TRACK_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /**
- * URL-safe slug from a track title. Empty / symbol-only titles become `track`.
+ * Fold a title or user-typed slug into a URL-safe segment. Empty / symbol-only
+ * input stays empty so callers can reject it or substitute a fallback.
  *
- * @param {string | null | undefined} title
+ * @param {string | null | undefined} value
  */
-export function slugifyTitle(title) {
-	const slug = (title ?? '')
+export function foldTrackSlug(value) {
+	return (value ?? '')
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
 		.toLowerCase()
@@ -14,7 +18,29 @@ export function slugifyTitle(title) {
 		.replace(/^-+|-+$/g, '')
 		.slice(0, MAX_TRACK_SLUG_LENGTH)
 		.replace(/-+$/g, '');
-	return slug || 'track';
+}
+
+/**
+ * URL-safe slug from a track title. Empty / symbol-only titles become `track`.
+ *
+ * @param {string | null | undefined} title
+ */
+export function slugifyTitle(title) {
+	return foldTrackSlug(title) || 'track';
+}
+
+/**
+ * Normalize a slug the owner typed while editing track metadata.
+ *
+ * @param {string | null | undefined} raw
+ * @returns {{ ok: true, slug: string } | { ok: false, message: string }}
+ */
+export function normalizeTrackSlug(raw) {
+	const slug = foldTrackSlug(raw);
+	if (!slug || !TRACK_SLUG_RE.test(slug)) {
+		return { ok: false, message: 'Slug must be lowercase letters, numbers, and hyphens.' };
+	}
+	return { ok: true, slug };
 }
 
 /**
