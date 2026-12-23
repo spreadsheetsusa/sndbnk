@@ -16,7 +16,7 @@ import {
 
 import { normalizeGenreField, parseGenres } from '#lib/genres.js';
 import { DEFAULT_TRACK_MEDIA_TYPE, isTrackMediaType } from '#lib/media/track-media-type.js';
-import { slugifyTitle, uniqueSlug } from '#lib/slugify.js';
+import { normalizeTrackSlug, slugifyTitle, uniqueSlug } from '#lib/slugify.js';
 import {
 	decodeCursor,
 	encodeCursor,
@@ -34,6 +34,7 @@ import {
 	trackComment,
 	trackLike,
 	trackRepost,
+	trackSlugAlias,
 	user
 } from '#lib/server/db/schema';
 import {
@@ -549,6 +550,15 @@ export async function updateTrackFromForm(userId, trackId, formData) {
 	const metaResult = parseTrackMetadata(formData);
 	if (!metaResult.ok) return metaResult;
 
+	const slugEntry = formData.get('slug');
+	/** @type {string} */
+	let nextSlug = existing.slug;
+	if (slugEntry != null) {
+		const slugResult = await resolveTrackSlugUpdate(userId, existing, slugEntry.toString());
+		if (!slugResult.ok) return slugResult;
+		nextSlug = slugResult.slug;
+	}
+
 	const audioEntry = formData.get('audio');
 	const coverEntry = formData.get('cover');
 	const replaceAudio = isFile(audioEntry);
@@ -559,6 +569,7 @@ export async function updateTrackFromForm(userId, trackId, formData) {
 		...metaResult.editorial,
 		updatedAt: new Date()
 	};
+	if (nextSlug !== existing.slug) patch.slug = nextSlug;
 	// Deck Save posts editorial only; do not null probed technical columns.
 	if (replaceAudio || metaResult.hasTechnical) {
 		Object.assign(patch, metaResult.technical);
@@ -689,6 +700,10 @@ export async function updateTrackFromForm(userId, trackId, formData) {
 		.set(patch)
 		.where(and(eq(track.id, trackId), eq(track.userId, userId)));
 
+	if (nextSlug !== existing.slug) {
+		await rememberTrackSlugAlias(userId, trackId, existing.slug, nextSlug);
+	}
+
 	if (replaceAudio && nextRevision) {
 		await enqueueWaveformJob(trackId, nextRevision);
 		if (nextNeedsPlayback) {
@@ -697,7 +712,7 @@ export async function updateTrackFromForm(userId, trackId, formData) {
 	}
 
 	const hasCover = Boolean(coverResult?.filename ?? existing.coverFilename);
-	return { ok: true, hasCover };
+	return { ok: true, hasCover, slug: nextSlug };
 }
 
 /**
@@ -2024,14 +2039,85 @@ export async function listProfileItemsWithUploader(
  * @param {string | null} [excludeTrackId]
  */
 export async function allocateTrackSlug(userId, title, excludeTrackId = null) {
-	const rows = await db
-		.select({ id: track.id, slug: track.slug })
-		.from(track)
-		.where(eq(track.userId, userId));
-	const taken = new Set(
-		rows.filter((row) => row.slug && row.id !== excludeTrackId).map((row) => row.slug)
-	);
+	const taken = await takenTrackSlugs(userId, excludeTrackId);
 	return uniqueSlug(slugifyTitle(title), taken);
+}
+
+/**
+ * Current slugs and retired aliases for this owner. Aliases stay reserved so a
+ * new upload cannot steal an old public URL.
+ *
+ * @param {string} userId
+ * @param {string | null} [excludeTrackId]
+ */
+async function takenTrackSlugs(userId, excludeTrackId = null) {
+	const [slugRows, aliasRows] = await Promise.all([
+		db.select({ id: track.id, slug: track.slug }).from(track).where(eq(track.userId, userId)),
+		db
+			.select({ trackId: trackSlugAlias.trackId, slug: trackSlugAlias.slug })
+			.from(trackSlugAlias)
+			.where(eq(trackSlugAlias.userId, userId))
+	]);
+	/** @type {Set<string>} */
+	const taken = new Set();
+	for (const row of slugRows) {
+		if (row.slug && row.id !== excludeTrackId) taken.add(row.slug);
+	}
+	for (const row of aliasRows) {
+		if (row.slug && row.trackId !== excludeTrackId) taken.add(row.slug);
+	}
+	return taken;
+}
+
+/**
+ * Validate an owner-chosen slug and reject collisions with another track or a
+ * reserved alias. Reclaiming this track's own previous slug is allowed.
+ *
+ * @param {string} userId
+ * @param {typeof track.$inferSelect} existing
+ * @param {string} raw
+ */
+async function resolveTrackSlugUpdate(userId, existing, raw) {
+	const normalized = normalizeTrackSlug(raw);
+	if (!normalized.ok) return normalized;
+	const { slug } = normalized;
+	if (slug === existing.slug) return { ok: true, slug };
+
+	const taken = await takenTrackSlugs(userId, existing.id);
+	if (taken.has(slug)) {
+		return { ok: false, message: 'That URL slug is already used by another of your tracks.' };
+	}
+	return { ok: true, slug };
+}
+
+/**
+ * Keep the previous public slug reachable after a rename. Reclaiming an old
+ * alias of this same track drops that alias so the current slug stays unique.
+ *
+ * @param {string} userId
+ * @param {string} trackId
+ * @param {string} previousSlug
+ * @param {string} nextSlug
+ */
+async function rememberTrackSlugAlias(userId, trackId, previousSlug, nextSlug) {
+	await db
+		.delete(trackSlugAlias)
+		.where(and(eq(trackSlugAlias.trackId, trackId), eq(trackSlugAlias.slug, nextSlug)));
+
+	if (!previousSlug || previousSlug === nextSlug) return;
+
+	const existingAlias = await db
+		.select({ id: trackSlugAlias.id })
+		.from(trackSlugAlias)
+		.where(and(eq(trackSlugAlias.userId, userId), eq(trackSlugAlias.slug, previousSlug)))
+		.limit(1);
+	if (existingAlias[0]) return;
+
+	await db.insert(trackSlugAlias).values({
+		userId,
+		trackId,
+		slug: previousSlug
+	});
 }
 
 /**
@@ -2064,7 +2150,21 @@ export async function getTrackByUsernameAndSlug(username, slug) {
 		.leftJoin(user, eq(user.id, track.userId))
 		.where(and(eq(profile.username, username), eq(track.slug, slug)))
 		.limit(1);
-	return rows[0] ?? null;
+	if (rows[0]) return rows[0];
+
+	const aliased = await db
+		.select({
+			track: track,
+			username: profile.username,
+			uploaderName: user.name
+		})
+		.from(trackSlugAlias)
+		.innerJoin(track, eq(track.id, trackSlugAlias.trackId))
+		.innerJoin(profile, eq(profile.userId, track.userId))
+		.leftJoin(user, eq(user.id, track.userId))
+		.where(and(eq(profile.username, username), eq(trackSlugAlias.slug, slug)))
+		.limit(1);
+	return aliased[0] ?? null;
 }
 
 /**

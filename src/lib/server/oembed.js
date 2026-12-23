@@ -136,7 +136,8 @@ export async function loadViewableTrack(locals, username, slug, viewerId) {
 	}
 
 	const owner = await getProfileByUserId(row.track.userId);
-	return { ok: true, username: normalizedUser, slug: normalizedSlug, row, owner };
+	const currentSlug = await ensureTrackSlug(row.track);
+	return { ok: true, username: normalizedUser, slug: currentSlug, row, owner };
 }
 
 /**

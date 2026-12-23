@@ -8,6 +8,7 @@ import { getProfileByUserId, isTenantResourceAllowed } from '#lib/server/tenant'
 import {
 	canViewTrack,
 	getSocialForTracks,
+	ensureTrackSlug,
 	getTrackByUsernameAndSlug,
 	listCommentsForTrack,
 	serializeTrackForPlayer
@@ -37,9 +38,14 @@ export const load = async ({ locals, params }) => {
 		error(404, 'Track not found');
 	}
 
+	const currentSlug = await ensureTrackSlug(row.track);
+	if (slug !== currentSlug) {
+		safeRedirect(301, `/${username}/tracks/${currentSlug}/`);
+	}
+
 	const owner = await getProfileByUserId(row.track.userId);
 	if (owner) {
-		redirectApexCatalogToDomain(locals, owner, `/${username}/tracks/${slug}/`);
+		redirectApexCatalogToDomain(locals, owner, `/${username}/tracks/${currentSlug}/`);
 	}
 
 	const social = await getSocialForTracks([row.track.id], locals.user?.id ?? null);

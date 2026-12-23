@@ -536,6 +536,24 @@ class Player {
 		}
 	}
 
+	/**
+	 * Keep the loaded track, queue, and history in sync after a library save.
+	 * @param {string} trackId
+	 * @param {Partial<PlayerTrack>} patch
+	 */
+	patchTrack(trackId, patch) {
+		const apply = (/** @type {PlayerTrack} */ item) =>
+			item.id === trackId ? { ...item, ...patch } : item;
+		if (this.current?.id === trackId) {
+			this.current = { ...this.current, ...patch };
+		}
+		this.queue = this.queue.map(apply);
+		this.#history = this.#history.map(apply);
+		this.#playlistTracks = this.#playlistTracks.map(apply);
+		this.#feedTracks = this.#feedTracks.map(apply);
+		this.#persistQueue();
+	}
+
 	/** The singleton element for Web Audio taps (Milkdrop). Created lazily. */
 	getAudioElement() {
 		return this.#ensureAudio();

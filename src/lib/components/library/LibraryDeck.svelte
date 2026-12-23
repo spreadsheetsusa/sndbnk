@@ -25,6 +25,7 @@
 	import { player } from '#lib/player/player.svelte.js';
 	import { toPlayerTrack } from '#lib/player/to-player-track.js';
 	import { visualizer } from '#lib/player/visualizer.svelte.js';
+	import { foldTrackSlug } from '#lib/slugify.js';
 	import { trackPath } from '#lib/track-path.js';
 
 	/**
@@ -92,6 +93,7 @@
 	 *   isrc?: string,
 	 *   composer?: string,
 	 *   comment?: string,
+	 *   slug?: string,
 	 *   hasCover?: boolean,
 	 *   tagsStatus?: string,
 	 *   tagsMessage?: string
@@ -203,8 +205,13 @@
 		bpm: '',
 		isrc: '',
 		composer: '',
-		comment: ''
+		comment: '',
+		slug: ''
 	});
+	const slugPreview = $derived(foldTrackSlug(fields.slug) || track?.slug || '');
+	const slugPath = $derived(
+		track?.username && slugPreview ? `/${track.username}/tracks/${slugPreview}/` : ''
+	);
 
 	/** Keep chrome edit UI (genres/cover) mounted through the close tween. */
 	const editUi = $derived(editing || editFormMounted || editSlotOpen);
@@ -241,7 +248,8 @@
 			bpm: echo?.bpm ?? track.bpm ?? '',
 			isrc: echo?.isrc ?? track.isrc ?? '',
 			composer: echo?.composer ?? track.composer ?? '',
-			comment: echo?.comment ?? track.comment ?? ''
+			comment: echo?.comment ?? track.comment ?? '',
+			slug: echo?.slug ?? track.slug ?? ''
 		};
 		editGenres = parseGenres(echo?.genre ?? track.genre);
 		draftOpen = false;
@@ -578,6 +586,7 @@
 						isrc: data.isrc,
 						composer: data.composer,
 						comment: data.comment,
+						slug: data.slug,
 						hasCover: data.hasCover ?? (Boolean(coverPreviewUrl) || (track?.hasCover ?? false)),
 						tagsMessage,
 						...(data.tagsStatus
@@ -587,6 +596,13 @@
 								}
 							: {})
 					});
+					if (data.trackId) {
+						player.patchTrack(data.trackId, {
+							slug: data.slug,
+							title: data.title,
+							artist: data.artist || null
+						});
+					}
 					clearCoverPreview();
 					writeTags = false;
 				}
@@ -864,6 +880,25 @@
 								{/if}
 
 								<div class="fields">
+									<div class="field">
+										<label for="deck-slug">Slug</label>
+										<input
+											id="deck-slug"
+											name="slug"
+											type="text"
+											required
+											maxlength="80"
+											autocomplete="off"
+											autocapitalize="none"
+											spellcheck="false"
+											aria-describedby={slugPath ? 'deck-slug-path' : undefined}
+											bind:value={fields.slug}
+										/>
+										{#if slugPath}
+											<p class="slug-path" id="deck-slug-path">{slugPath}</p>
+										{/if}
+									</div>
+
 									<div class="grid-2">
 										<div class="field">
 											<label for="deck-album">Album</label>
@@ -1759,6 +1794,16 @@
 	.field select:focus,
 	.field textarea:focus {
 		box-shadow: 3px 3px 0 var(--accent);
+	}
+
+	.slug-path {
+		margin: 0;
+		overflow: hidden;
+		color: color-mix(in srgb, var(--ink) 48%, transparent);
+		font-size: 0.68rem;
+		line-height: 1.3;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.console-foot {
